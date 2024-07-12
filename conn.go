@@ -6,14 +6,15 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/encoding"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
-	"io"
-	"net/http"
-	"strings"
 )
 
 type payloadFormat uint8
@@ -166,7 +167,14 @@ func headersFromCtx(ctx context.Context, url string, perRpcCredentials credentia
 }
 
 func bodyToMessage(rawBody io.Reader, codec encoding.Codec, reply interface{}, noTrailer bool) (trailer metadata.MD, err error) {
-	resHeader, err := ParseResponseHeader(rawBody)
+	b, err := io.ReadAll(rawBody)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read body: %w", err)
+	}
+
+	buf := bytes.NewBuffer(b)
+
+	resHeader, err := ParseResponseHeader(buf)
 	if err != nil {
 		if err == io.EOF {
 			return nil, nil
@@ -174,7 +182,7 @@ func bodyToMessage(rawBody io.Reader, codec encoding.Codec, reply interface{}, n
 		return nil, fmt.Errorf("failed to parse response header: %w", err)
 	}
 	if resHeader.IsMessageHeader() {
-		resBody, err := ParseLengthPrefixedMessage(rawBody, resHeader.ContentLength)
+		resBody, err := ParseLengthPrefixedMessage(buf, resHeader.ContentLength)
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse the response body: %w", err)
 		}
@@ -182,7 +190,7 @@ func bodyToMessage(rawBody io.Reader, codec encoding.Codec, reply interface{}, n
 			return nil, fmt.Errorf("failed to unmarshal response body by codec %s: %w", codec.Name(), err)
 		}
 		if !noTrailer {
-			resHeader, err = ParseResponseHeader(rawBody)
+			resHeader, err = ParseResponseHeader(buf)
 			if err != nil {
 				return nil, fmt.Errorf("failed to parse response header: %w", err)
 			}
@@ -196,7 +204,7 @@ func bodyToMessage(rawBody io.Reader, codec encoding.Codec, reply interface{}, n
 		return nil, fmt.Errorf("unexpected header")
 	}
 
-	statusResp, trailer, err := ParseStatusAndTrailer(rawBody, resHeader.ContentLength)
+	statusResp, trailer, err := ParseStatusAndTrailer(buf, resHeader.ContentLength)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse status and trailer: %w", err)
 	}
