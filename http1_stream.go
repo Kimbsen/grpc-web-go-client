@@ -3,11 +3,12 @@ package grpcweb
 import (
 	"context"
 	"fmt"
-	"google.golang.org/grpc/encoding"
-	"google.golang.org/grpc/metadata"
 	"net/http"
 	"strings"
 	"sync"
+
+	"google.golang.org/grpc/encoding"
+	"google.golang.org/grpc/metadata"
 )
 
 type Http1ClientStream struct {
@@ -95,7 +96,7 @@ func (h *Http1ClientStream) RecvMsg(m any) error {
 	if strings.HasPrefix(h.resp.Header.Get("Content-Type"), "application/grpc-web+") {
 		codecName = strings.TrimPrefix(h.resp.Header.Get("Content-Type"), "application/grpc-web+")
 	}
-	codec := encoding.GetCodec(codecName)
+	codec := encoding.GetCodecV2(codecName)
 	_, err := bodyToMessage(h.resp.Body, codec, m, true)
 	if err != nil {
 		return err

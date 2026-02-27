@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/encoding"
+	"google.golang.org/grpc/mem"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 )
@@ -81,7 +82,7 @@ func (h *Http1ClientConn) Invoke(ctx context.Context, method string, args interf
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "application/grpc-web+") {
 		codecName = strings.TrimPrefix(resp.Header.Get("Content-Type"), "application/grpc-web+")
 	}
-	codec := encoding.GetCodec(codecName)
+	codec := encoding.GetCodecV2(codecName)
 
 	_, err = bodyToMessage(resp.Body, codec, reply, false)
 	return err
@@ -166,13 +167,15 @@ func headersFromCtx(ctx context.Context, url string, perRpcCredentials credentia
 	return hdrs
 }
 
-func bodyToMessage(rawBody io.Reader, codec encoding.Codec, reply interface{}, noTrailer bool) (trailer metadata.MD, err error) {
+func bodyToMessage(rawBody io.Reader, codec encoding.CodecV2, reply interface{}, noTrailer bool) (trailer metadata.MD, err error) {
 	b, err := io.ReadAll(rawBody)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read body: %w", err)
 	}
 
 	buf := bytes.NewBuffer(b)
+
+	pool := mem.NewTieredBufferPool(1)
 
 	resHeader, err := ParseResponseHeader(buf)
 	if err != nil {
@@ -186,7 +189,12 @@ func bodyToMessage(rawBody io.Reader, codec encoding.Codec, reply interface{}, n
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse the response body: %w", err)
 		}
-		if err := codec.Unmarshal(resBody, reply); err != nil {
+
+		slice := mem.NewBuffer(&resBody, pool)
+
+		slice2 := mem.BufferSlice{slice}
+
+		if err := codec.Unmarshal(slice2, reply); err != nil {
 			return nil, fmt.Errorf("failed to unmarshal response body by codec %s: %w", codec.Name(), err)
 		}
 		if !noTrailer {
